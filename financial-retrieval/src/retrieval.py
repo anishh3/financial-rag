@@ -5,20 +5,29 @@ import json
 import re
 from pathlib import Path
 
-import chromadb
+import numpy as np
 from rank_bm25 import BM25Okapi
-from sentence_transformers import CrossEncoder, SentenceTransformer
+
+from onnx_models import OnnxCrossEncoder, OnnxEmbedder
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 
 CHUNKS_DIR = PACKAGE_ROOT / "artifacts" / "chunks"
-VECTOR_DB = PACKAGE_ROOT / "artifacts" / "vector_store" / "chroma"
+VECTOR_STORE_DIR = PACKAGE_ROOT / "artifacts" / "vector_store"
+VECTOR_DB = VECTOR_STORE_DIR / "chroma"
+# Same vectors as the Chroma collection, in a form the deployed service can read
+# without chromadb (written by build_vector_index.py).
+EMBEDDINGS_FILE = VECTOR_STORE_DIR / "embeddings.npz"
 
 COLLECTION_NAME = "quarterlens_chunks"
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 RERANK_MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+# ONNX exports of the two models above, used at query time (no PyTorch).
+EMBEDDER_DIR = PACKAGE_ROOT / "models" / "embedder"
+RERANKER_DIR = PACKAGE_ROOT / "models" / "reranker"
 
 RRF_K = 60
 CANDIDATE_POOL = 100
@@ -129,24 +138,42 @@ def retrieval_text(chunk: dict) -> str:
 # Backwards-compatible internal name used by existing ranking code.
 searchable_text = retrieval_text
 
-_EMBEDDING_MODEL: SentenceTransformer | None = None
-_RERANKER: CrossEncoder | None = None
+_EMBEDDING_MODEL: OnnxEmbedder | None = None
+_RERANKER: OnnxCrossEncoder | None = None
+_EMBEDDINGS: tuple[list[str], np.ndarray] | None = None
 
 
-def embedding_model() -> SentenceTransformer:
+def embedding_model() -> OnnxEmbedder:
     """Load the query embedding model once and reuse it."""
     global _EMBEDDING_MODEL
     if _EMBEDDING_MODEL is None:
-        _EMBEDDING_MODEL = SentenceTransformer(MODEL_NAME)
+        _EMBEDDING_MODEL = OnnxEmbedder(EMBEDDER_DIR)
     return _EMBEDDING_MODEL
 
 
-def reranker() -> CrossEncoder:
+def reranker() -> OnnxCrossEncoder:
     """Load the cross-encoder once and reuse it."""
     global _RERANKER
     if _RERANKER is None:
-        _RERANKER = CrossEncoder(RERANK_MODEL_NAME)
+        _RERANKER = OnnxCrossEncoder(RERANKER_DIR)
     return _RERANKER
+
+
+def chunk_embeddings() -> tuple[list[str], np.ndarray]:
+    """Load the stored chunk ids and their normalised embedding matrix once."""
+    global _EMBEDDINGS
+    if _EMBEDDINGS is None:
+        if not EMBEDDINGS_FILE.exists():
+            raise FileNotFoundError(
+                f"Embeddings file not found: {EMBEDDINGS_FILE}. "
+                "Run build_vector_index.py to create it."
+            )
+        with np.load(EMBEDDINGS_FILE, allow_pickle=False) as data:
+            _EMBEDDINGS = (
+                [str(chunk_id) for chunk_id in data["ids"]],
+                data["embeddings"].astype(np.float32),
+            )
+    return _EMBEDDINGS
 
 
 def load_chunks() -> list[dict]:
@@ -256,7 +283,7 @@ def reciprocal_rank_fusion(
 def rerank_with_cross_encoder(
     query: str,
     candidates: list[dict],
-    model: CrossEncoder,
+    model: OnnxCrossEncoder,
 ) -> list[dict]:
     """Rerank a shortlist using query-chunk relevance scores."""
     shortlist = candidates[:RERANK_CANDIDATE_POOL]
@@ -269,10 +296,7 @@ def rerank_with_cross_encoder(
         for item in shortlist
     ]
 
-    scores = model.predict(
-        pairs,
-        show_progress_bar=False,
-    )
+    scores = model.predict(pairs)
 
     reranked = []
 
@@ -313,27 +337,14 @@ def retrieve(
 
     chunks = load_chunks()
 
-    if not VECTOR_DB.exists():
-        raise FileNotFoundError(
-            f"Vector store not found: {VECTOR_DB}"
-        )
-
     chunk_map = {
         str(chunk["chunk_id"]): chunk
         for chunk in chunks
     }
 
-    client = chromadb.PersistentClient(path=str(VECTOR_DB))
-    collection = client.get_collection(
-        name=COLLECTION_NAME,
-        embedding_function=None,
-    )
+    indexed_ids, indexed_vectors = chunk_embeddings()
 
-    indexed_ids = set(
-        collection.get(include=["metadatas"])["ids"]
-    )
-
-    if set(chunk_map) != indexed_ids:
+    if set(chunk_map) != set(indexed_ids):
         raise ValueError(
             "Chunk files and vector index do not match. "
             "Check whether the source chunks changed."
@@ -377,20 +388,19 @@ def retrieve(
 
     # 2. Semantic vector search using the existing index
     print("Encoding query...", flush=True)
-    query_vector = embedding_model().encode(
-        query,
-        normalize_embeddings=True,
-        convert_to_numpy=True,
-    )
+    query_vector = embedding_model().encode([query])[0]
 
+    # Vectors are L2-normalised, so the dot product is cosine similarity.
     print("Searching vectors...", flush=True)
-    vector_results = collection.query(
-        query_embeddings=[query_vector.tolist()],
-        n_results=min(CANDIDATE_POOL, len(chunks)),
-        include=["distances"],
+    similarities = indexed_vectors @ query_vector
+    vector_order = sorted(
+        range(len(indexed_ids)),
+        key=lambda index: (-float(similarities[index]), indexed_ids[index]),
     )
-
-    vector_ids = vector_results["ids"][0]
+    vector_ids = [
+        indexed_ids[index]
+        for index in vector_order[:min(CANDIDATE_POOL, len(indexed_ids))]
+    ]
 
     vector_ranks = {
         chunk_id: rank

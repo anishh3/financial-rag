@@ -1,6 +1,11 @@
-chromadb
+# Runtime dependencies for the deployed service (Vercel installs this file).
+# Keep it free of torch / sentence-transformers / chromadb: together they push
+# the bundle past Vercel's 500 MB Python limit. Query-time embedding and
+# reranking run on ONNX Runtime instead (see src/onnx_models.py).
 fastapi
+numpy
+onnxruntime
 python-dotenv
 rank-bm25
-sentence-transformers
+tokenizers
 uvicorn

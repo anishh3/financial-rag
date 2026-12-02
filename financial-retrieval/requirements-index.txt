@@ -1,0 +1,5 @@
+# Extra dependencies for local work only: building the vector index
+# (npm run index) and the evaluation / debugging CLIs. Not deployed.
+-r requirements.txt
+chromadb
+sentence-transformers

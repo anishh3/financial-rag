@@ -5,10 +5,11 @@ import sys
 from typing import Any
 
 import chromadb
+import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 
-from retrieval import PACKAGE_ROOT, retrieval_text
+from retrieval import EMBEDDINGS_FILE, PACKAGE_ROOT, retrieval_text
 
 
 CHUNKS_DIR = PACKAGE_ROOT / "artifacts" / "chunks"
@@ -163,6 +164,16 @@ def main() -> int:
         embedding_rows = embeddings.tolist()
 
         VECTOR_STORE_DIR.mkdir(parents=True, exist_ok=True)
+
+        # The deployed service searches these vectors with numpy (it cannot
+        # ship chromadb within Vercel's bundle limit), so keep them in sync
+        # with the Chroma collection.
+        np.savez(
+            EMBEDDINGS_FILE,
+            ids=np.array(ids),
+            embeddings=embeddings.astype(np.float32),
+        )
+        print(f"Wrote {EMBEDDINGS_FILE}")
 
         client = chromadb.PersistentClient(
             path=str(VECTOR_STORE_DIR)

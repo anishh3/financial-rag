@@ -51,7 +51,7 @@ Requires Node.js, Python 3.11, and an Azure OpenAI deployment. From the reposito
 ```powershell
 npm install
 python -m venv .venv
-.\.venv\Scripts\python -m pip install -r .\financial-retrieval\requirements.txt
+.\.venv\Scripts\python -m pip install -r .\financial-retrieval\requirements-index.txt
 npm run index
 ```
 
