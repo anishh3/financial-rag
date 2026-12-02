@@ -194,12 +194,22 @@ a { color: inherit; text-decoration: none; }
   color: #52637a;
 }
 
+/* The chat is exactly one screen tall: the answer and evidence panes scroll
+   on their own, so the composer and suggestions stay pinned at the bottom. */
+.chat {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+.chat .topbar, .chat .composer, .chat .suggestions { flex: none; }
 .workspace {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 390px;
   min-height: 0;
+  overflow: hidden;
 }
+.thread, .evidence { min-height: 0; overflow-y: auto; }
 .thread {
   padding: 22px 22px 8px;
   display: flex;
@@ -399,7 +409,8 @@ tr.emphasize td { background: var(--highlight); font-weight: 700; }
 .muted { color: var(--muted); }
 
 @media (max-width: 1080px) {
-  .workspace { grid-template-columns: 1fr; }
+  .workspace { grid-template-columns: 1fr; overflow-y: auto; }
+  .thread, .evidence { overflow-y: visible; }
   .evidence { border-left: 0; border-top: 1px solid var(--line); }
 }
 @media (max-width: 860px) {
