@@ -4,9 +4,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   createContext,
+  useCallback,
   useContext,
-  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -19,13 +20,20 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import type { RecentQuestion } from "@/lib/types";
+import type { AnswerResult } from "@/lib/types";
+
+export type Turn = {
+  id: number;
+  question: string;
+  timeLabel: string;
+  status: "loading" | "done" | "error";
+  answer?: AnswerResult;
+  error?: string;
+};
 
 type QuarterLensContextValue = {
-  recent: RecentQuestion[];
-  activeQuestion: string;
-  isNew: boolean;
-  selectQuestion: (question: string) => void;
+  turns: Turn[];
+  loading: boolean;
   ask: (question: string) => void;
   startNew: () => void;
 };
@@ -58,49 +66,58 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [recent, setRecent] = useState<RecentQuestion[]>([]);
-  const [activeQuestion, setActiveQuestion] = useState("");
-  const [isNew, setIsNew] = useState(true);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const nextId = useRef(1);
 
-  useEffect(() => {
-    setRecent([]);
-    setActiveQuestion("");
-    setIsNew(true);
+  const updateTurn = useCallback((id: number, patch: Partial<Turn>) => {
+    // After "New Question" the turn is gone, so a late response is dropped.
+    setTurns((current) =>
+      current.map((turn) => (turn.id === id ? { ...turn, ...patch } : turn)),
+    );
   }, []);
 
-  const value = useMemo<QuarterLensContextValue>(
-    () => ({
-      recent,
-      activeQuestion,
-      isNew,
-      selectQuestion: (question: string) => {
-        setIsNew(false);
-        setActiveQuestion(question);
-        setOpen(false);
-        if (pathname !== "/") router.push("/");
-      },
-      ask: (question: string) => {
-        const text = question.trim();
-        if (!text) return;
-        setIsNew(false);
-        setActiveQuestion(text);
-        setRecent((current) => {
-          const existing = current.find((item) => item.text === text);
-          const nextItem: RecentQuestion = existing
-            ? { ...existing, ago: "just now" }
-            : { text, ago: "just now", timeLabel: `Today at ${nowLabel()}` };
-          return [nextItem, ...current.filter((item) => item.text !== text)].slice(0, 12);
+  const ask = useCallback(
+    (question: string) => {
+      const text = question.trim();
+      if (!text) return;
+      const id = nextId.current++;
+      setTurns((current) => [
+        ...current,
+        { id, question: text, timeLabel: `Today at ${nowLabel()}`, status: "loading" },
+      ]);
+      setOpen(false);
+      if (pathname !== "/") router.push("/");
+
+      fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: text }),
+      })
+        .then(async (response) => {
+          const data = (await response.json()) as AnswerResult & { error?: string };
+          if (!response.ok) throw new Error(data.error || "Retrieval failed.");
+          updateTurn(id, { status: "done", answer: data });
+        })
+        .catch((caught: unknown) => {
+          updateTurn(id, {
+            status: "error",
+            error: caught instanceof Error ? caught.message : "Retrieval failed.",
+          });
         });
-        setOpen(false);
-        if (pathname !== "/") router.push("/");
-      },
-      startNew: () => {
-        setIsNew(true);
-        setOpen(false);
-        if (pathname !== "/") router.push("/");
-      },
-    }),
-    [activeQuestion, isNew, pathname, recent, router],
+    },
+    [pathname, router, updateTurn],
+  );
+
+  const startNew = useCallback(() => {
+    setTurns([]);
+    setOpen(false);
+    if (pathname !== "/") router.push("/");
+  }, [pathname, router]);
+
+  const loading = turns.some((turn) => turn.status === "loading");
+  const value = useMemo<QuarterLensContextValue>(
+    () => ({ turns, loading, ask, startNew }),
+    [turns, loading, ask, startNew],
   );
 
   return (
@@ -136,32 +153,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
-          {recent.length > 0 ? (
-          <div className="recent">
-            <p>Recent Questions</p>
-            <ul>
-              {recent.map((item) => (
-                <li key={item.text}>
-                  <button
-                    type="button"
-                    className={
-                      !isNew && pathname === "/" && item.text === activeQuestion
-                        ? "recent-item active"
-                        : "recent-item"
-                    }
-                    onClick={() => value.selectQuestion(item.text)}
-                  >
-                    <MessageSquare size={15} />
-                    <span>
-                      <strong>{item.text}</strong>
-                      <em>{item.ago}</em>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-          ) : null}
         </aside>
         {open ? (
           <button

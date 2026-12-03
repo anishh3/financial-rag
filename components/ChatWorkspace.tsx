@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   Building2,
@@ -13,8 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { SUGGESTIONS } from "@/lib/questions";
-import type { AnswerResult } from "@/lib/types";
-import { useQuarterLens } from "./AppShell";
+import { useQuarterLens, type Turn } from "./AppShell";
 
 function RichLine({ text }: { text: string }) {
   const parts = text.split(/(US\$ [\d,.]+(?: million| billion)?|Rs [\d,.]+ crore)/g);
@@ -27,64 +26,139 @@ function RichLine({ text }: { text: string }) {
   );
 }
 
-export function ChatWorkspace() {
-  const { activeQuestion, ask, isNew, recent } = useQuarterLens();
-  const [draft, setDraft] = useState("");
+function TurnView({
+  turn,
+  selected,
+  onSelect,
+}: {
+  turn: Turn;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const answer = turn.answer;
+
+  return (
+    <>
+      <article className="question-row">
+        <span className="avatar">
+          <UserRound size={18} />
+        </span>
+        <div>
+          <h2>{turn.question}</h2>
+        </div>
+        <time>{turn.timeLabel}</time>
+      </article>
+
+      <article
+        className={selected ? "answer-card selected" : "answer-card"}
+        onClick={onSelect}
+      >
+        <div className="answer-kicker">
+          <BarChart3 size={16} />
+          QuarterLens Answer
+        </div>
+        {turn.status === "loading" ? (
+          <p className="headline">Searching the reports and drafting an answer…</p>
+        ) : null}
+        {turn.status === "error" ? <p className="headline">{turn.error}</p> : null}
+        {answer ? (
+          <>
+            <p className="headline">
+              <RichLine text={answer.headline} />
+            </p>
+            {answer.bullets.length > 0 ? (
+              <ul>
+                {answer.bullets.map((bullet) => (
+                  <li key={bullet}>{bullet}</li>
+                ))}
+              </ul>
+            ) : null}
+            {answer.citations.length > 0 ? (
+              <div className="citations">
+                {answer.citations.map((citation) => (
+                  <span key={citation.id}>
+                    <b>{citation.id}</b> {citation.label}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </article>
+
+      {answer?.table ? (
+        <section className="panel">
+          <button
+            type="button"
+            className="panel-toggle"
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            <span>
+              <List size={16} />
+              Supporting Details
+            </span>
+            {detailsOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+          {detailsOpen ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    {answer.table.headers.map((header) => (
+                      <th key={header}>{header}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {answer.table.rows.map((row) => (
+                    <tr key={row.join("|")}>
+                      {row.map((cell, index) => (
+                        <td key={`${cell}-${index}`}>{cell}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+export function ChatWorkspace() {
+  const { turns, loading, ask } = useQuarterLens();
+  const [draft, setDraft] = useState("");
   const [evidenceOpen, setEvidenceOpen] = useState(true);
-  const [answer, setAnswer] = useState<AnswerResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
 
+  // Show the newest answer's sources and scroll to it whenever a question is added.
+  const latestId = turns.length > 0 ? turns[turns.length - 1].id : null;
   useEffect(() => {
-    if (isNew || !activeQuestion) {
-      setAnswer(null);
-      setError(null);
-      setLoading(false);
-      return;
-    }
+    setSelectedId(latestId);
+    setEvidenceOpen(true);
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [latestId]);
 
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    setAnswer(null);
+  // Keep the newest answer in view as it replaces the "searching" placeholder.
+  const latestStatus = turns.length > 0 ? turns[turns.length - 1].status : null;
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [latestStatus]);
 
-    fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: activeQuestion }),
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const data = (await response.json()) as AnswerResult & { error?: string };
-        if (!response.ok) {
-          throw new Error(data.error || "Retrieval failed.");
-        }
-        setAnswer(data);
-      })
-      .catch((caught: unknown) => {
-        if (caught instanceof DOMException && caught.name === "AbortError") return;
-        const message = caught instanceof Error ? caught.message : "Retrieval failed.";
-        setError(message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-
-    return () => controller.abort();
-  }, [activeQuestion, isNew]);
-  const timeLabel =
-    recent.find((item) => item.text === activeQuestion)?.timeLabel ??
-    "Today";
+  const selectedTurn =
+    turns.find((turn) => turn.id === selectedId) ?? turns[turns.length - 1];
+  const evidence = selectedTurn?.answer?.evidence;
 
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text) return;
+    if (!text || loading) return;
     ask(text);
     setDraft("");
-    setDetailsOpen(true);
-    setEvidenceOpen(true);
   }
 
   return (
@@ -104,90 +178,21 @@ export function ChatWorkspace() {
         </div>
       </header>
 
-      {answer || loading || error ? (
+      {turns.length > 0 ? (
         <div className="workspace">
           <div className="thread">
-            <article className="question-row">
-              <span className="avatar">
-                <UserRound size={18} />
-              </span>
-              <div>
-                <h2>{answer?.question ?? activeQuestion}</h2>
-              </div>
-              <time>{timeLabel}</time>
-            </article>
-
-            <article className="answer-card">
-              <div className="answer-kicker">
-                <BarChart3 size={16} />
-                QuarterLens Answer
-              </div>
-              {loading ? (
-                <p className="headline">Searching the reports and drafting an answer…</p>
-              ) : null}
-              {error ? <p className="headline">{error}</p> : null}
-              {answer ? (
-                <>
-                  <p className="headline">
-                    <RichLine text={answer.headline} />
-                  </p>
-                  {answer.bullets.length > 0 ? (
-                    <ul>
-                      {answer.bullets.map((bullet) => (
-                        <li key={bullet}>{bullet}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {answer.citations.length > 0 ? (
-                    <div className="citations">
-                      {answer.citations.map((citation) => (
-                        <span key={citation.id}>
-                          <b>{citation.id}</b> {citation.label}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-            </article>
-
-            {answer?.table ? (
-              <section className="panel">
-                <button
-                  type="button"
-                  className="panel-toggle"
-                  onClick={() => setDetailsOpen((open) => !open)}
-                >
-                  <span>
-                    <List size={16} />
-                    Supporting Details
-                  </span>
-                  {detailsOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                </button>
-                {detailsOpen ? (
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          {answer.table.headers.map((header) => (
-                            <th key={header}>{header}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {answer.table.rows.map((row) => (
-                          <tr key={row.join("|")}>
-                            {row.map((cell, index) => (
-                              <td key={`${cell}-${index}`}>{cell}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : null}
-              </section>
-            ) : null}
+            {turns.map((turn) => (
+              <TurnView
+                key={turn.id}
+                turn={turn}
+                selected={turn.id === selectedTurn?.id}
+                onSelect={() => {
+                  setSelectedId(turn.id);
+                  setEvidenceOpen(true);
+                }}
+              />
+            ))}
+            <div ref={endRef} />
           </div>
 
           <aside className="evidence">
@@ -196,13 +201,13 @@ export function ChatWorkspace() {
               className="panel-toggle"
               onClick={() => setEvidenceOpen((open) => !open)}
             >
-              <span>Source Evidence ({answer?.evidence.length ?? 0})</span>
+              <span>Source Evidence ({evidence?.length ?? 0})</span>
               {evidenceOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
-            {evidenceOpen && answer ? (
-              answer.evidence.length > 0 ? (
+            {evidenceOpen && evidence ? (
+              evidence.length > 0 ? (
                 <div className="evidence-list">
-                  {answer.evidence.map((card) => (
+                  {evidence.map((card) => (
                     <article key={card.id} className="evidence-card">
                       <header>
                         <b>{card.id}</b>
@@ -296,11 +301,8 @@ export function ChatWorkspace() {
           <button
             key={suggestion}
             type="button"
-            onClick={() => {
-              ask(suggestion);
-              setDetailsOpen(true);
-              setEvidenceOpen(true);
-            }}
+            disabled={loading}
+            onClick={() => ask(suggestion)}
           >
             {suggestion}
           </button>

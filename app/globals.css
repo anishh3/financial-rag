@@ -243,6 +243,9 @@ a { color: inherit; text-decoration: none; }
   background: var(--answer);
   padding: 16px 18px 14px;
 }
+.answer-card { cursor: pointer; }
+.answer-card.selected { border-color: #9dbcf0; box-shadow: 0 0 0 2px #e3edfd; }
+.thread > .answer-card ~ .question-row, .thread > .panel ~ .question-row { margin-top: 10px; }
 .answer-kicker {
   display: flex;
   align-items: center;
@@ -375,6 +378,7 @@ tr.emphasize td { background: var(--highlight); font-weight: 700; }
   font-size: 13px;
 }
 .suggestions button:hover { border-color: #b9d0ef; background: #f4f8ff; }
+.suggestions button:disabled { opacity: 0.55; cursor: default; }
 
 .empty-state {
   flex: 1;
