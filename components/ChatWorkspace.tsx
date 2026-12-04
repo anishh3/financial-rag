@@ -289,13 +289,14 @@ export function ChatWorkspace() {
           aria-label="Ask a question about Infosys financial reports"
           placeholder="Ask a question about Infosys financial reports..."
           value={draft}
-          maxLength={1000}
+          maxLength={500}
           onChange={(event) => setDraft(event.target.value)}
         />
         <button type="submit" aria-label="Send question" disabled={!draft.trim() || loading}>
           <Send size={18} />
         </button>
       </form>
+      <p className="scope-note">Demo over public Infosys filings (Q1, Q2, Q3, FY2026).</p>
       <div className="suggestions">
         {SUGGESTIONS.map((suggestion) => (
           <button
