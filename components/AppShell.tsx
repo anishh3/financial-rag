@@ -34,6 +34,8 @@ export type Turn = {
 type QuarterLensContextValue = {
   turns: Turn[];
   loading: boolean;
+  /** Questions left in this browser session, once the server has told us. */
+  allowance: { remaining: number; limit: number } | null;
   ask: (question: string) => void;
   startNew: () => void;
 };
@@ -67,6 +69,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [allowance, setAllowance] = useState<{ remaining: number; limit: number } | null>(
+    null,
+  );
   const nextId = useRef(1);
 
   const updateTurn = useCallback((id: number, patch: Partial<Turn>) => {
@@ -94,6 +99,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         body: JSON.stringify({ question: text }),
       })
         .then(async (response) => {
+          const remaining = response.headers.get("X-Questions-Remaining");
+          const limit = response.headers.get("X-Questions-Limit");
+          if (remaining !== null && limit !== null) {
+            setAllowance({ remaining: Number(remaining), limit: Number(limit) });
+          }
           // A platform error page may not be JSON, so never assume a body shape.
           const data = (await response.json().catch(() => null)) as
             | (AnswerResult & { error?: string })
@@ -126,8 +136,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const loading = turns.some((turn) => turn.status === "loading");
   const value = useMemo<QuarterLensContextValue>(
-    () => ({ turns, loading, ask, startNew }),
-    [turns, loading, ask, startNew],
+    () => ({ turns, loading, allowance, ask, startNew }),
+    [turns, loading, allowance, ask, startNew],
   );
 
   return (

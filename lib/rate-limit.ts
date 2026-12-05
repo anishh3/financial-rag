@@ -75,6 +75,36 @@ async function incrementInRedis(keys: { key: string; ttl: number }[]): Promise<n
   });
 }
 
+async function increment(keys: { key: string; ttl: number }[]): Promise<number[]> {
+  if (rateLimitStore === "redis") {
+    try {
+      return await incrementInRedis(keys);
+    } catch (error) {
+      // Don't take the demo down if Redis blips; fall back to per-instance limits.
+      console.error("Rate limit store unavailable, using in-memory limits:", error);
+    }
+  }
+  return incrementInMemory(keys);
+}
+
+async function decrement(key: string): Promise<void> {
+  if (rateLimitStore === "redis") {
+    try {
+      await fetch(`${redisUrl}/decr/${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${redisToken}` },
+        signal: AbortSignal.timeout(2_000),
+        cache: "no-store",
+      });
+      return;
+    } catch (error) {
+      console.error("Rate limit store unavailable for refund:", error);
+    }
+  }
+  const entry = memory.get(key);
+  if (entry && entry.count > 0) entry.count -= 1;
+}
+
 export async function checkRateLimit(ip: string): Promise<RateLimitResult> {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const windows = LIMITS.map((limit) => {
@@ -88,19 +118,7 @@ export async function checkRateLimit(ip: string): Promise<RateLimitResult> {
     };
   });
 
-  let counts: number[];
-  if (rateLimitStore === "redis") {
-    try {
-      counts = await incrementInRedis(windows);
-    } catch (error) {
-      // Don't take the demo down if Redis blips; fall back to per-instance limits.
-      console.error("Rate limit store unavailable, using in-memory limits:", error);
-      counts = incrementInMemory(windows);
-    }
-  } else {
-    counts = incrementInMemory(windows);
-  }
-
+  const counts = await increment(windows);
   const exceeded = windows.find((window, index) => counts[index] > window.limit.max);
   if (!exceeded) return { ok: true };
   return {
@@ -114,4 +132,39 @@ export function clientIp(request: Request): string {
   // On Vercel, x-forwarded-for is set by the platform, so the first entry is the client.
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+// --- Per-session question allowance ------------------------------------------
+// A session is one browser, identified by an httpOnly cookie that lasts 24 hours.
+// Clearing cookies starts a new session; the per-IP limits above still apply.
+
+export const SESSION_COOKIE = "ql_session";
+export const SESSION_TTL_SECONDS = 86_400;
+export const SESSION_QUESTION_LIMIT = envInt("SESSION_QUESTION_LIMIT", 2);
+
+const SESSION_ID = /^[0-9a-f-]{36}$/;
+
+export function sessionIdFrom(cookieValue: string | undefined): { id: string; isNew: boolean } {
+  if (cookieValue && SESSION_ID.test(cookieValue)) return { id: cookieValue, isNew: false };
+  return { id: crypto.randomUUID(), isNew: true };
+}
+
+function sessionKey(sessionId: string) {
+  return `quarterlens:session:${sessionId}`;
+}
+
+/** Use one of the session's questions. `remaining` is what is left after this one. */
+export async function takeSessionQuestion(
+  sessionId: string,
+): Promise<{ ok: boolean; remaining: number }> {
+  const [count] = await increment([{ key: sessionKey(sessionId), ttl: SESSION_TTL_SECONDS }]);
+  return {
+    ok: count <= SESSION_QUESTION_LIMIT,
+    remaining: Math.max(0, SESSION_QUESTION_LIMIT - count),
+  };
+}
+
+/** Give a question back when it failed on our side, so outages don't use up the allowance. */
+export async function refundSessionQuestion(sessionId: string): Promise<void> {
+  await decrement(sessionKey(sessionId));
 }

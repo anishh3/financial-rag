@@ -26,7 +26,7 @@ There is no test runner or linter configured. `check-answers` is the only automa
 
 Secrets go in a root `.env` (`AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `OPENAI_API_VERSION`, `AZURE_OPENAI_MODEL_NAME`, `LLM_PROVIDER=azure`). `api_server.py` loads it. If `LLM_PROVIDER` isn't `azure`, it falls back to a local Ollama model (`OLLAMA_MODEL`, `OLLAMA_URL`).
 
-`/api/ask` is rate limited per IP (`lib/rate-limit.ts`; `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_DAY`, `RATE_LIMIT_GLOBAL_PER_DAY`). It uses Upstash Redis when `KV_REST_API_URL`/`KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN`) are set, otherwise per-instance memory.
+`/api/ask` is rate limited per IP (`lib/rate-limit.ts`; `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_PER_DAY`, `RATE_LIMIT_GLOBAL_PER_DAY`) and per browser session (`SESSION_QUESTION_LIMIT`, default 2 per 24 h, tracked by the `ql_session` cookie; failed questions are refunded). It uses Upstash Redis when `KV_REST_API_URL`/`KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN`) are set, otherwise per-instance memory.
 
 ## Architecture
 
