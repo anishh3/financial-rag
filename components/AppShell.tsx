@@ -94,14 +94,24 @@ export function AppShell({ children }: { children: ReactNode }) {
         body: JSON.stringify({ question: text }),
       })
         .then(async (response) => {
-          const data = (await response.json()) as AnswerResult & { error?: string };
-          if (!response.ok) throw new Error(data.error || "Retrieval failed.");
+          // A platform error page may not be JSON, so never assume a body shape.
+          const data = (await response.json().catch(() => null)) as
+            | (AnswerResult & { error?: string })
+            | null;
+          if (!response.ok || !data || typeof data.headline !== "string") {
+            const fallback =
+              response.status === 429
+                ? "Too many questions, please try again shortly."
+                : "QuarterLens couldn't generate an answer right now. Please try again in a moment.";
+            updateTurn(id, { status: "error", error: data?.error || fallback });
+            return;
+          }
           updateTurn(id, { status: "done", answer: data });
         })
-        .catch((caught: unknown) => {
+        .catch(() => {
           updateTurn(id, {
             status: "error",
-            error: caught instanceof Error ? caught.message : "Retrieval failed.",
+            error: "Couldn't reach QuarterLens. Check your connection and try again.",
           });
         });
     },
@@ -153,6 +163,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
+          <a
+            className="studio-link"
+            href="https://www.inferastudio.in"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Built by Infera Studio
+          </a>
         </aside>
         {open ? (
           <button
