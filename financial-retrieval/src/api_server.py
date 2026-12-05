@@ -138,6 +138,12 @@ def abstention(question: str, headline: str) -> dict[str, Any]:
     }
 
 
+def is_model_abstention(answer: str) -> bool:
+    """True when the answer opens with the abstention sentence the prompt asks for."""
+    opening = answer.lstrip(" *_#>\"'").replace("’", "'").lower()
+    return opening.startswith("i can't find that in the supplied reports")
+
+
 def evidence_from_results(results: list[dict]) -> tuple[list[dict], list[dict], dict | None]:
     """Turn retrieved chunks into the cards and table the web UI renders."""
     global _BILLION_METRICS
@@ -260,6 +266,11 @@ def answer_question(question: str) -> dict[str, Any]:
         generated = generate_with_retry(question, context)
         if generated is None:
             return abstention(question, FALLBACK_ABSTENTION)
+        if is_model_abstention(generated):
+            # The model's extra sentences cite excerpts that don't answer the
+            # question, so show the standard abstention without them.
+            log.info("Model abstained; returning without evidence.")
+            return abstention(question, f"{ABSTAIN_PREFIX} {COVERAGE_NOTE}")
 
         headline = re.sub(r"\[S(\d+)\]", r"[E\1]", generated)
         evidence, citations, table = evidence_from_results(selected)
