@@ -129,7 +129,8 @@ function TurnView({
 }
 
 export function ChatWorkspace() {
-  const { turns, loading, ask } = useQuarterLens();
+  const { turns, loading, allowance, ask } = useQuarterLens();
+  const outOfQuestions = allowance?.remaining === 0;
   const [draft, setDraft] = useState("");
   const [evidenceOpen, setEvidenceOpen] = useState(true);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -156,7 +157,7 @@ export function ChatWorkspace() {
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || loading) return;
+    if (!text || loading || outOfQuestions) return;
     ask(text);
     setDraft("");
   }
@@ -287,22 +288,34 @@ export function ChatWorkspace() {
       <form className="composer" onSubmit={submit}>
         <input
           aria-label="Ask a question about Infosys financial reports"
-          placeholder="Ask a question about Infosys financial reports..."
+          placeholder={
+            outOfQuestions
+              ? "You've used this session's demo questions"
+              : "Ask a question about Infosys financial reports..."
+          }
+          disabled={outOfQuestions}
           value={draft}
           maxLength={500}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <button type="submit" aria-label="Send question" disabled={!draft.trim() || loading}>
+        <button type="submit" aria-label="Send question" disabled={!draft.trim() || loading || outOfQuestions}>
           <Send size={18} />
         </button>
       </form>
-      <p className="scope-note">Demo over public Infosys filings (Q1, Q2, Q3, FY2026).</p>
+      <p className="scope-note">
+        Demo over public Infosys filings (Q1, Q2, Q3, FY2026).
+        {allowance
+          ? allowance.remaining > 0
+            ? ` ${allowance.remaining} of ${allowance.limit} questions left in this session.`
+            : ` You've used all ${allowance.limit} demo questions. Come back tomorrow to ask more.`
+          : null}
+      </p>
       <div className="suggestions">
         {SUGGESTIONS.map((suggestion) => (
           <button
             key={suggestion}
             type="button"
-            disabled={loading}
+            disabled={loading || outOfQuestions}
             onClick={() => ask(suggestion)}
           >
             {suggestion}
